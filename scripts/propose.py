@@ -756,7 +756,8 @@ def _added_from_patch(patch: str) -> str:
 
 
 def cmd_inbox(a) -> int:
-    if not gh_user():
+    user = gh_user()
+    if not user:
         raise Stop("gh가 없거나 로그인하지 않았습니다. gh auth login 뒤 다시 해 주세요.")
     prs, e = gh_json(["api", f"repos/{UPSTREAM}/pulls?state=open&per_page=100"])
     if not isinstance(prs, list):
@@ -796,6 +797,11 @@ def cmd_inbox(a) -> int:
         print("| " + " | ".join(str(x).replace("|", "/") for x in r) + " |")
     if not rows:
         print("| - | - | - | 규칙 제안 PR이 없습니다 | - | - | - |")
+    ready = [r[0] for r in rows if r[-1] == "통과"]
+    if ready:
+        print("\n합칠 때는 아래 명령을 씁니다. squash는 보낸 사람의 개인 이메일을 기록에 남길 수 있어 쓰지 않습니다.")
+        for num in ready:
+            print(f"gh pr merge {num} --repo {UPSTREAM} --merge --author-email {user['id']}+{user['login']}@users.noreply.github.com")
     for num, who, title in others:
         print(f"#{num} {who}: 규칙 제안이 아님, 직접 검토 ({title})")
     return OK
