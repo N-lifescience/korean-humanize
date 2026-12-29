@@ -265,6 +265,19 @@ def count_v26_tells(text: str) -> tuple[int, dict]:
         if n >= 3:
             per[f"관통은유({root})"] = n
             total += n
+    # D-15 사용자 지정 금지어(자리·문·길·기대다·건네다·씨름·새다) — 사용자가 직접
+    # 지목한 낱말이라 1회부터 센다. 글자 그대로의 뜻은 탐지기가 거른다.
+    try:
+        from banned_metaphor import count_hits as _d15_count  # noqa: PLC0415
+        for fam, n in _d15_count(text).items():
+            if fam.startswith("함께:"):
+                code = "community"  # 함께 모은 제안(scripts/community.py)
+            else:
+                code = "D-16" if fam in ("재다", "견주다", "가르다", "짚다", "까닭", "물음", "따지다", "비추어", "엮다", "~하는 힘") else "D-15"
+            per[f"금지어({code} {fam})"] = n
+            total += n
+    except ImportError:
+        pass
     n = len(_ORDINAL_ENUM.findall(text))
     if n >= ORDINAL_ENUM_MIN:
         per["서수열거(C-1)"] = n

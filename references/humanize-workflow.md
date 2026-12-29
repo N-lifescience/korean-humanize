@@ -32,7 +32,7 @@ python3 "${SKILL_ROOT}/scripts/prepare_monolith_input.py" --run-dir "$RUN_DIR" -
 ```
 
 6. `00_metrics.json`의 `route_hint`를 읽는다. `--strict`, `정밀 모드`, `정밀하게`, `제대로`는 heavy로, `가볍게`, `빠르게만`은 light로 덮어쓴다. 힌트가 없으면 standard다.
-7. 사용자에게 `korean-humanize 1.1.0 — 윤문 경로: ROUTE (SOURCE) / run_id: RUN_ID` 한 줄을 알리고 계속 작업한다.
+7. 사용자에게 `korean-humanize 1.4.0 — 윤문 경로: ROUTE (SOURCE) / run_id: RUN_ID` 한 줄을 알리고 계속 작업한다.
 
 ## 역할 실행 계약
 
@@ -107,3 +107,5 @@ python3 "${SKILL_ROOT}/scripts/verify_gates.py" --before "$RUN_DIR/01_input.txt"
 ## 결과 계약
 
 최종 응답에 상태(`완료. 경로 ROUTE / 변경률 X% / 등급 Y / 자체검증 N/6 통과`), 최종 윤문본 또는 `final.md` 링크, 핵심 before→after, 진단·게이트·finalize 상태와 남은 경고를 포함한다. 변경률은 `verify_gates.py` 출력값을 SSOT로 사용한다. `final.md`에는 `<!-- HUMANIZE-SUMMARY -->` 블록을 정확히 하나 유지한다.
+
+결과를 전달한 뒤, 이번 글에서 규칙에 없는 AI 말투를 찾았거나 규칙이 멀쩡한 말을 잡았으면 [찾은 표현을 제안으로 보내기](feedback.md)를 따른다. 동의를 받지 않고 보내지 않는다.

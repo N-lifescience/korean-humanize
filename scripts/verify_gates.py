@@ -22,10 +22,13 @@ ending_comma -86%, C-8 대구 -75%가 숨어 있었다. 이 스크립트는 문�
                  — 총수는 오검출과 실손실이 상쇄돼 진짜 위반을 가린다.
                  짝 유사도가 낮은 건은 보고만 하고 exit code에 넣지 않는다.
                  늘어나는 것은 대상 아님(당위 주입은 P3 golden 소관).
+    P6 금지어  — D-15 사용자 지정 은유(자리·문·길·기대다·건네다·씨름·새다)와
+                 D-16 바꿔 쓴 낱말(재다·견주다·가르다·짚다·까닭·물음·따지다·비추어·엮다·~하는 힘)이
+                 윤문본에 남았거나 원문보다 늘었으면 WARN. scripts/banned_metaphor.py.
 
 Exit code (verify_change_rate.py와 의미 동일):
     0 — 수렴 (전 축 통과)
-    1 — 경고 (문자율 30~50% / 목표 미달·과교정 / 전멸 / golden FAIL / 서법 감소)
+    1 — 경고 (문자율 30~50% / 목표 미달·과교정 / 전멸 / golden FAIL / 서법 감소 / D-15 잔존·주입)
     2 — 중단 (문자율 >= 50%). 윤문본 채택 금지 — 최우선.
     3 — 실행 오류 (입력 파일 없음 등). 게이트 판정 불가.
 
@@ -412,6 +415,29 @@ def main(argv: list[str] | None = None) -> int:
     if uncertain:
         print(f"          관찰: 짝 유사도가 낮아 판정 보류한 건 {len(uncertain)}건 "
               f"(exit 미반영 — 확인 요망)")
+
+    # --- P6 사용자 지정 금지어 (D-15 은유, D-16 바꿔 쓴 낱말) ----------------
+    # 사용자가 직접 지목한 낱말이라 빈도 역치 없이 은유 용법이면 남아 있는 것만으로 WARN.
+    # 새로 생긴 것(주입)은 더 나쁘다 — 원문보다 늘면 따로 표시한다.
+    # 필자가 정의해 쓴 용어('자리(좌석 배치)' 류)는 탐지기가 일부 거르지만 다 못 거른다.
+    # 남은 것이 그런 용어면 finalizer가 보존 사유를 적고 넘긴다.
+    from banned_metaphor import find_hits as _d15_hits  # noqa: PLC0415
+    d15_b = [h for h in _d15_hits(before) if not h.ambiguous]
+    d15_a = [h for h in _d15_hits(after) if not h.ambiguous]
+    d15_injected = len(d15_a) > len(d15_b)
+    d15_fail = bool(d15_a)
+    warn = warn or d15_fail
+    report["d15_banned_metaphor"] = {
+        "before": len(d15_b), "after": len(d15_a),
+        "remaining": [{"family": h.family, "match": h.match, "context": h.context}
+                      for h in d15_a],
+        "verdict": ("FAIL — 주입(원문보다 늘어남)" if d15_injected
+                    else "FAIL — 잔존" if d15_fail else "OK"),
+    }
+    print(f"[P6 금지어 D-15, D-16] {len(d15_b)} → {len(d15_a)} — "
+          f"{report['d15_banned_metaphor']['verdict']}")
+    for h in d15_a[:6]:
+        print(f"          {h.family} 「{h.match}」 …{h.context}…")
 
     # --- 통합 판정 --------------------------------------------------------
     if abort:
