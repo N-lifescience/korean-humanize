@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tier 1 구조 게이트 — 5축 통합 결정적 사후 검증 (LLM 콜 0).
+"""Tier 1 구조 게이트 — 8축(P0~P7) 통합 결정적 사후 검증 (LLM 콜 0).
 
 `verify_change_rate.py`(문자율 단축 게이트)의 확장판. 문자 diff는 구조
 편집에 눈이 없다 — 실측에서 change_rate 2.77% 뒤에 문장 터치율 29.7%,
@@ -8,7 +8,7 @@ ending_comma -86%, C-8 대구 -75%가 숨어 있었다. 이 스크립트는 문�
 문자율의 사각지대를 보완한다. 기존 verify_change_rate.py는 그대로 두고
 (하위 호환), 신규 게이트는 이 파일이 담당한다.
 
-5축 + 리포트:
+8축(P0~P7) + 리포트:
     P0 문자율   — change_rate() vs WARN 30% / ABORT 50% (기존과 동일 판정)
     P1 목표달성 — before z > +2.0인 어휘 S1 지표가 after에서 z <= +1.0으로
                   내려왔는가. 미달(> +2.0)·과교정(< -1.5)은 WARN.
@@ -25,10 +25,21 @@ ending_comma -86%, C-8 대구 -75%가 숨어 있었다. 이 스크립트는 문�
     P6 금지어  — D-15 사용자 지정 은유(자리·문·길·기대다·건네다·씨름·새다)와
                  D-16 바꿔 쓴 낱말(재다·견주다·가르다·짚다·까닭·물음·따지다·비추어·엮다·~하는 힘)이
                  윤문본에 남았거나 원문보다 늘었으면 WARN. scripts/banned_metaphor.py.
+    P7 뜻과 말맛 — 원문·윤문본 문장 짝에서 부정 대비(「A가 아니라 B」 → 「A에 그치지
+                 않고 B」), 순서 말 → 시간 말, 이음 부호(–) 소실을 찾는다. 사람이 쓴 글
+                 (--author human)이면 필자의 비유와 낱말, 「~인 셈이다」, 새 따옴표도
+                 경고한다. scripts/voice_checks.py.
+
+글쓴이(--author):
+    ai    (기본) — AI가 쓴 글. P0~P6 판정은 이 옵션이 생기기 전과 같다.
+    human        — 사람이 직접 쓴 글. 필자의 문체 통계는 AI 말투의 증거가 아니므로
+                   P1은 값만 보여 주고 경고하지 않는다. P6은 남은 낱말을 「그대로 둔 말」로
+                   보고만 하고, 낱말 갈래별 개수가 원문보다 늘었을 때(새로 넣은 것)만 경고한다.
 
 Exit code (verify_change_rate.py와 의미 동일):
     0 — 수렴 (전 축 통과)
-    1 — 경고 (문자율 30~50% / 목표 미달·과교정 / 전멸 / golden FAIL / 서법 감소 / D-15 잔존·주입)
+    1 — 경고 (문자율 30~50% / 목표 미달·과교정 / 전멸 / golden FAIL / 서법 감소 /
+            D-15 잔존·주입 / 뜻과 말맛 변화)
     2 — 중단 (문자율 >= 50%). 윤문본 채택 금지 — 최우선.
     3 — 실행 오류 (입력 파일 없음 등). 게이트 판정 불가.
 
@@ -36,8 +47,10 @@ CLI:
     python3 scripts/verify_gates.py \
         --before _workspace/{run_id}/01_input.txt \
         --after  _workspace/{run_id}/final.md \
-        --genre essay
-    옵션: --json (구조화 출력 병기) / --ignore-markup (문자율 축만 적용)
+        --genre essay [--author ai|human]
+    옵션: --json (구조화 출력 병기, voice_shifts·author 포함)
+          --ignore-markup (문자율 축만 적용)
+          --author human (사람이 직접 쓴 글 — 위 「글쓴이」 참고)
 """
 
 from __future__ import annotations
@@ -196,8 +209,10 @@ DEONTIC_RE = _re.compile(
 #      규칙이 시킨 편집을 게이트가 되돌리라고 하는 상충이 생긴다.
 #  (2) **일반 명사·동사로도 흔한 말** — 견해·관측·이르다("견해차", "관측 장비", "합의에 이르다").
 #      실측에서 과탐이었다.
+#  「~인 셈이다」는 추측이 아니라 어림말이라 여기 넣지 않는다. 사람 글에서는 P7이 본다.
 HEDGE_RE = _re.compile(
-    r"수\s*(?:있다|있습니다|있을)"
+    # 합쇼체·해요체·과거형도 센다(구 사전은 해라체 현재형만 있어 「수 있어요」를 놓쳤다).
+    r"수\s*(?:있다|있습니다|있을|있어요|있었다|있었습니다)"
     r"|것으로\s*(?:보인다|보입니다|전망|판단|추정|알려)"
     # 맨몸 "가능성"은 복합명사에 걸린다("성장 가능성 평가 지표"). 조사가 붙은 형태만.
     r"|가능성[이도은을에]"
@@ -207,12 +222,14 @@ HEDGE_RE = _re.compile(
     r"|판단된다|판단됩니다"
     r"|여겨진다|여겨집니다"
     r"|해석된다|추정된다|기대된다|우려된다"
-    r"|듯하|듯\s*싶"
-    r"|것\s*같다"
+    r"|해석됩니다|추정됩니다|기대됩니다|우려됩니다"
+    r"|듯하|듯합니다|듯해|듯\s*싶"
+    r"|것\s*같(?:다|습니다|아요|은)"
+    r"|지도\s*(?:모른다|모릅니다)"
     # ⚠️ "전망"·"예상"을 맨몸으로 넣으면 **"이전 전망치보다"** 같은 명사에 걸린다.
     # 그러면 원문·윤문본 양쪽에서 같이 잡혀 **진짜 서법 소실을 가린다**
     # ("낮은 것으로 판단된다" → "낮은 수치다"가 전망치 때문에 손실 0으로 계산됐다).
-    r"|전망(?:이다|된다|한다|했다|입니다|이며|하고)"
+    r"|전망(?:이다|된다|됩니다|한다|했다|입니다|이며|하고)"
     r"|예상(?:된다|이다|한다|했다|됩니다)"
     r"|단정하기"
     r"|여지(?:도|가)?\s*있"
@@ -263,7 +280,7 @@ def judge_s1_targets(
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Tier 1 구조 게이트 (5축 통합)")
+    p = argparse.ArgumentParser(description="Tier 1 구조 게이트 (P0~P7 통합)")
     p.add_argument("--before", required=True, help="원문 경로 (01_input.txt)")
     p.add_argument("--after", required=True, help="윤문본 경로 (final.md)")
     p.add_argument("--genre", default="essay", help="essay/column/report/blog/abstract")
@@ -273,7 +290,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="문자율 축에서 마크업 줄·줄머리 장식을 제외하고 본문만 비교",
     )
+    p.add_argument(
+        "--author",
+        choices=("ai", "human"),
+        default="ai",
+        help="ai = AI가 쓴 글(기본), human = 사람이 직접 쓴 글(P1·P6 완화, P7 강화)",
+    )
     args = p.parse_args(argv)
+    human = args.author == "human"
 
     for path in (args.before, args.after):
         if not os.path.exists(path):
@@ -287,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: 파일 읽기 실패: {e}", file=sys.stderr)
         return 3
 
-    report: dict = {"genre": args.genre}
+    report: dict = {"genre": args.genre, "author": args.author}
     warn = False
 
     # --- P0 문자율 (기존 verify_change_rate.py와 동일 판정) ---------------
@@ -319,15 +343,18 @@ def main(argv: list[str] | None = None) -> int:
         z_before, z_after = {}, {}
         print(f"[P1 목표달성] 판정 불가 (metrics 오류: {e})", file=sys.stderr)
     s1_results, s1_warn = judge_s1_targets(z_before, z_after)
-    warn = warn or s1_warn
+    # 사람이 직접 쓴 글이면 필자의 문체 통계는 AI 말투의 증거가 아니다. 값만 보여 준다.
+    if not human:
+        warn = warn or s1_warn
     report["s1_targets"] = s1_results
+    p1_note = "  (직접 쓴 글이라 경고하지 않음)" if human else ""
     if not s1_results:
         print("[P1 목표달성] N/A — 구조 진단 (어휘 S1 앵커 없음)")
     else:
         for r in s1_results:
             za = f"{r['z_after']:+.2f}" if r["z_after"] is not None else "?"
             print(f"[P1 목표달성] {r['metric']}: z {r['z_before']:+.2f} → {za}"
-                  f"  {r['verdict']}")
+                  f"  {r['verdict']}{p1_note}")
 
     # --- P2 전멸 (C-8 대구) ----------------------------------------------
     anti_before = _m.antithesis_count(before)
@@ -424,20 +451,65 @@ def main(argv: list[str] | None = None) -> int:
     from banned_metaphor import find_hits as _d15_hits  # noqa: PLC0415
     d15_b = [h for h in _d15_hits(before) if not h.ambiguous]
     d15_a = [h for h in _d15_hits(after) if not h.ambiguous]
-    d15_injected = len(d15_a) > len(d15_b)
-    d15_fail = bool(d15_a)
-    warn = warn or d15_fail
-    report["d15_banned_metaphor"] = {
-        "before": len(d15_b), "after": len(d15_a),
-        "remaining": [{"family": h.family, "match": h.match, "context": h.context}
-                      for h in d15_a],
-        "verdict": ("FAIL — 주입(원문보다 늘어남)" if d15_injected
-                    else "FAIL — 잔존" if d15_fail else "OK"),
-    }
-    print(f"[P6 금지어 D-15, D-16] {len(d15_b)} → {len(d15_a)} — "
-          f"{report['d15_banned_metaphor']['verdict']}")
-    for h in d15_a[:6]:
-        print(f"          {h.family} 「{h.match}」 …{h.context}…")
+    remaining = [{"family": h.family, "match": h.match, "context": h.context}
+                 for h in d15_a]
+    if human:
+        # 사람이 쓴 글에 남은 낱말은 필자가 고른 말이다. 낱말 갈래별로 원문보다 늘어난 것
+        # (윤문이 새로 넣은 것)만 경고한다.
+        fam_b: dict[str, int] = {}
+        fam_a: dict[str, int] = {}
+        for h in d15_b:
+            fam_b[h.family] = fam_b.get(h.family, 0) + 1
+        for h in d15_a:
+            fam_a[h.family] = fam_a.get(h.family, 0) + 1
+        injected = {f: n - fam_b.get(f, 0) for f, n in fam_a.items() if n > fam_b.get(f, 0)}
+        d15_fail = bool(injected)
+        warn = warn or d15_fail
+        report["d15_banned_metaphor"] = {
+            "before": len(d15_b), "after": len(d15_a),
+            "remaining": remaining,
+            "injected": injected,
+            "verdict": ("FAIL — 주입(" + ", ".join(f"{f} +{n}" for f, n in injected.items()) + ")"
+                        if d15_fail else "OK — 그대로 둔 말은 보고만"),
+        }
+        print(f"[P6 금지어 D-15, D-16] {len(d15_b)} → {len(d15_a)} — "
+              f"{report['d15_banned_metaphor']['verdict']}")
+        for h in d15_a[:6]:
+            tag = "새로 넣은 말" if h.family in injected else "그대로 둔 말"
+            print(f"          ({tag}) {h.family} 「{h.match}」 …{h.context}…")
+    else:
+        d15_injected = len(d15_a) > len(d15_b)
+        d15_fail = bool(d15_a)
+        warn = warn or d15_fail
+        report["d15_banned_metaphor"] = {
+            "before": len(d15_b), "after": len(d15_a),
+            "remaining": remaining,
+            "verdict": ("FAIL — 주입(원문보다 늘어남)" if d15_injected
+                        else "FAIL — 잔존" if d15_fail else "OK"),
+        }
+        print(f"[P6 금지어 D-15, D-16] {len(d15_b)} → {len(d15_a)} — "
+              f"{report['d15_banned_metaphor']['verdict']}")
+        for h in d15_a[:6]:
+            print(f"          {h.family} 「{h.match}」 …{h.context}…")
+
+    # --- P7 뜻과 말맛 (scripts/voice_checks.py) ---------------------------
+    # 금지어가 0건이 돼도 필자의 비유, 부정 대비, 순서 말이 바뀌었으면 알린다.
+    from voice_checks import find_shifts as _find_shifts  # noqa: PLC0415
+    shifts = _find_shifts(before, after, author=args.author)
+    gated = [s for s in shifts if s.gate]
+    warn = warn or bool(gated)
+    report["voice_shifts"] = [
+        {"kind": s.kind, "before": s.before, "after": s.after,
+         "detail": s.detail, "gate": s.gate}
+        for s in shifts
+    ]
+    label = "직접 쓴 글" if human else "AI가 쓴 글"
+    p7_verdict = f"FAIL — {len(gated)}건" if gated else "OK"
+    print(f"[P7 뜻과 말맛] {label} — 경고 {len(gated)}건, 보고 {len(shifts) - len(gated)}건 — "
+          f"{p7_verdict}")
+    for s in shifts[:8]:
+        mark = "경고" if s.gate else "보고"
+        print(f"          ({mark}) {s.kind}: {s.detail}")
 
     # --- 통합 판정 --------------------------------------------------------
     if abort:

@@ -11,9 +11,11 @@
 판정이 애매한 것은 잡되 `ambiguous=True`로 표시한다 — 고칠지는 윤문 단계가 정한다.
 
 CLI:
-    python3 scripts/banned_metaphor.py <파일> [<파일> ...] [--json]
+    python3 scripts/banned_metaphor.py <파일> [<파일> ...] [--json] [--author human]
     함께 모은 제안(community/*.json, 개인 폴더)도 더한다: scripts/community.py
-    종료 코드: 0 = 0건, 1 = 1건 이상, 3 = 파일 없음
+    --author human: 사람이 직접 쓴 글. 모든 항목을 「필자가 고른 말일 수 있음, 그대로 둔다」로
+    보여 주고 종료 코드는 0이다.
+    종료 코드: 0 = 0건(또는 --author human), 1 = 1건 이상, 3 = 파일 없음
 라이브러리:
     from banned_metaphor import find_hits, count_hits
 """
@@ -104,6 +106,8 @@ def _seat_hits(text: str) -> list[Hit]:
             continue
         # 사람이 실제로 앉는 자리일 수도 있는 꼴(… 자리에 앉아)은 확인으로 돌린다
         amb = bool(re.match(r"\s*(?:에|를)?\s*앉아\s*(?:있|계|수업|공부)", text[e:e + 12]))
+        # 「자리를 내주다」는 널리 쓰는 관용 표현이라 확인으로 돌린다
+        amb = amb or bool(re.match(r"\s*(?:를|을)?\s*내(?:어\s*)?(?:주|줄|준|줬|줍)", text[e:e + 12]))
         hits.append(Hit("자리", m.group(0), _ctx(text, s, e), s, amb))
     return hits
 
@@ -329,7 +333,18 @@ def main(argv: list[str]) -> int:
     except ImportError:
         pass
     as_json = "--json" in argv
-    files = [a for a in argv if a != "--json"]
+    author = "ai"
+    rest: list[str] = []
+    it = iter(a for a in argv if a != "--json")
+    for a in it:
+        if a == "--author":
+            author = next(it, "ai")
+        elif a.startswith("--author="):
+            author = a.split("=", 1)[1]
+        else:
+            rest.append(a)
+    human = author == "human"
+    files = rest
     if not files:
         print(__doc__)
         return 3
@@ -344,7 +359,11 @@ def main(argv: list[str]) -> int:
         hits = find_hits(text)
         total += sum(1 for h in hits if not h.ambiguous)
         report[f] = [asdict(h) for h in hits]
-        if not as_json:
+        if not as_json and human:
+            print(f"[D-15, D-16] {f}: 직접 쓴 글 — {len(hits)}건 모두 필자가 고른 말일 수 있음, 그대로 둔다")
+            for h in hits:
+                print(f"  (그대로 둔다) {h.family:4} 「{h.match}」  …{h.context}…")
+        elif not as_json:
             sure = [h for h in hits if not h.ambiguous]
             amb = [h for h in hits if h.ambiguous]
             print(f"[D-15, D-16] {f}: 고칠 것 {len(sure)}건, 확인할 것 {len(amb)}건")
@@ -356,6 +375,8 @@ def main(argv: list[str]) -> int:
                 print(f"  (확인) {h.family:4} 「{h.match}」{to}  …{h.context}…")
     if as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
+    if human:
+        return 0
     return 1 if total else 0
 
 

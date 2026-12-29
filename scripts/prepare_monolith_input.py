@@ -248,8 +248,12 @@ _RUNNING_METAPHOR = _re.compile(r"(쥐|쥘|움켜쥐|끌어안|짊어지|떠받�
 _METAPHOR_ROOT_ALIAS = {"쥘": "쥐"}
 
 
-def count_v26_tells(text: str) -> tuple[int, dict]:
-    """v2.6 신형 티를 결정적으로 센다. (합계, 항목별) 반환."""
+def count_v26_tells(text: str, include_banned: bool = True) -> tuple[int, dict]:
+    """v2.6 신형 티를 결정적으로 센다. (합계, 항목별) 반환.
+
+    include_banned=False면 D-15, D-16 금지어는 항목별로 적기만 하고 합계에 넣지 않는다
+    (사람이 직접 쓴 글 — 필자가 고른 말은 AI 말투의 증거가 아니다).
+    """
     per: dict[str, int] = {}
     total = 0
     for name, rx in _V26_ROUTE_PATTERNS:
@@ -275,7 +279,8 @@ def count_v26_tells(text: str) -> tuple[int, dict]:
             else:
                 code = "D-16" if fam in ("재다", "견주다", "가르다", "짚다", "까닭", "물음", "따지다", "비추어", "엮다", "~하는 힘") else "D-15"
             per[f"금지어({code} {fam})"] = n
-            total += n
+            if include_banned:
+                total += n
     except ImportError:
         pass
     n = len(_ORDINAL_ENUM.findall(text))
@@ -287,12 +292,15 @@ def count_v26_tells(text: str) -> tuple[int, dict]:
     return total, per
 
 
-def compute_route_hint(metrics_obj: dict) -> dict:
+def compute_route_hint(metrics_obj: dict, author: str = "ai") -> dict:
     """metrics_obj(compute_all 산출)로부터 route_hint 권고를 산출한다.
 
     반환 dict 는 metrics_obj 에 update 해서 00_metrics.json 에 함께 실린다.
     입력이 부분적이어도(키 누락) 죽지 않고 보수적으로 standard 로 수렴한다.
+    author="human"(사람이 직접 쓴 글)이면 금지어를 티 개수에 넣지 않고,
+    초장문이 아니면 진단 없는 light 를 권한다 — 고칠 범위는 author-voice.md 2절이 정한다.
     """
+    human = author == "human"
     m = metrics_obj.get("metrics") or {}
     v2 = metrics_obj.get("v2_metrics") or {}
     tells = 0
@@ -300,7 +308,9 @@ def compute_route_hint(metrics_obj: dict) -> dict:
         tells += int(m.get(key) or 0)
     for key in _ROUTE_TELL_KEYS_V2:
         tells += int(v2.get(key) or 0)
-    v26_total, v26_per = count_v26_tells(str(metrics_obj.get("_text") or ""))
+    v26_total, v26_per = count_v26_tells(
+        str(metrics_obj.get("_text") or ""), include_banned=not human
+    )
     tells += v26_total
     chars = int(metrics_obj.get("char_count") or 0)
     risk = metrics_obj.get("risk_band", "unknown")
@@ -309,6 +319,12 @@ def compute_route_hint(metrics_obj: dict) -> dict:
         hint = "heavy"
         reason = (
             f"{chars:,}자 초장문(>{ROUTE_HEAVY_MIN_CHARS:,}) — 진단 + 청킹 권장"
+        )
+    elif human:
+        hint = "light"
+        reason = (
+            f"직접 쓴 글 — {chars:,}자(≤{ROUTE_HEAVY_MIN_CHARS:,}), 카운트형 티 {tells}건"
+            f"(금지어 제외) · risk_band {risk}. 진단 없이 author-voice.md 2절 다섯 항목으로 문장마다 살핌, 비유와 말맛은 그대로"
         )
     elif risk == "high" and tells >= ROUTE_HEAVY_MIN_TELLS:
         hint = "heavy"
@@ -484,10 +500,27 @@ def _render_block(metrics_obj: dict) -> str:
     return "\n".join(lines)
 
 
+AUTHOR_HUMAN_BLOCK = (
+    "[글쓴이] 사람이 직접 쓴 글\n"
+    "references/author-voice.md를 먼저 읽고 그 기준을 따른다. "
+    "D-15와 D-16 낱말, 비유, 순서 말, 강조 어순은 그대로 둔다. "
+    "긴 문장, 번역투, 딱딱한 말은 2절의 다섯 항목으로 문장마다 살펴 고친다.\n"
+    "[글쓴이 끝]\n"
+)
+
+
+def _render_author_block(author: str) -> str:
+    """사람이 직접 쓴 글이면 결합 입력 맨 앞에 넣을 블록. ai면 빈 문자열."""
+    return AUTHOR_HUMAN_BLOCK + "\n" if author == "human" else ""
+
+
 def _render_combined(
-    text: str, metrics_obj: dict | None, diagnosis: str | None = None
+    text: str, metrics_obj: dict | None, diagnosis: str | None = None,
+    author: str = "ai",
 ) -> str:
     parts: list[str] = []
+    if author == "human":
+        parts.append(AUTHOR_HUMAN_BLOCK)
     if diagnosis:
         parts.append("[진단]")
         parts.append(diagnosis.rstrip("\n"))
@@ -799,7 +832,7 @@ def run_chunk_mode(args: argparse.Namespace, diagnosis: str | None) -> int:
             full_metrics = _metrics_mod.compute_all(
                 text, genre=args.genre, baseline_path=args.baseline
             )
-            route = compute_route_hint(full_metrics)
+            route = compute_route_hint(full_metrics, author=args.author)
         except Exception:  # noqa: BLE001 — 권고 산출 실패는 치명 아님.
             route = None
     if len(text) <= CHUNK_RECOMMEND_MIN_CHARS:
@@ -860,6 +893,7 @@ def run_chunk_mode(args: argparse.Namespace, diagnosis: str | None) -> int:
                     metrics_obj = _metrics_mod.compute_all(
                         chunk_text, genre=args.genre, baseline_path=args.baseline
                     )
+                    metrics_obj["author"] = args.author
                     metrics_path.write_text(
                         json.dumps(metrics_obj, ensure_ascii=False, indent=2),
                         encoding="utf-8",
@@ -872,9 +906,12 @@ def run_chunk_mode(args: argparse.Namespace, diagnosis: str | None) -> int:
                         + traceback.format_exc(),
                         encoding="utf-8",
                     )
-            combined = _render_chunk_header(
-                i, total, starts_with_heading
-            ) + _render_combined(chunk_text, metrics_obj, diagnosis=diagnosis)
+            # 글쓴이 블록은 청크마다 맨 앞에 둔다(청크 안내보다 먼저).
+            combined = (
+                _render_author_block(args.author)
+                + _render_chunk_header(i, total, starts_with_heading)
+                + _render_combined(chunk_text, metrics_obj, diagnosis=diagnosis)
+            )
             (run_dir / entry["input_file"]).write_text(combined, encoding="utf-8")
         entries.append(entry)
 
@@ -885,6 +922,7 @@ def run_chunk_mode(args: argparse.Namespace, diagnosis: str | None) -> int:
         "source_chars": len(text),
         "source_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         "genre": args.genre,
+        "author": args.author,
         "target_chunk_chars": TARGET_CHUNK_CHARS,
         "max_chunk_chars": MAX_CHUNK_CHARS,
         "route_hint": route["route_hint"] if route else None,
@@ -935,6 +973,13 @@ def main(argv: list[str] | None = None) -> int:
         "--text 로 새 디렉터리를 만들 때만 쓰인다.",
     )
     p.add_argument("--genre", default="essay", help="Genre hint (default: essay)")
+    p.add_argument(
+        "--author",
+        choices=("ai", "human"),
+        default="ai",
+        help="ai = AI가 쓴 글(기본), human = 사람이 직접 쓴 글. human이면 결합 입력 맨 앞에 "
+        "[글쓴이] 블록을 넣고, route_hint 에서 금지어를 티로 세지 않는다.",
+    )
     p.add_argument(
         "--baseline",
         default=None,
@@ -1000,7 +1045,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             # v2.6 신형 티 계수는 원문이 필요하다 — 직렬화 전에 빼는 내부 키로 전달.
             metrics_obj["_text"] = text
-            metrics_obj.update(compute_route_hint(metrics_obj))
+            metrics_obj["author"] = args.author
+            metrics_obj.update(compute_route_hint(metrics_obj, author=args.author))
             metrics_obj.pop("_text", None)
             metrics_path.write_text(
                 json.dumps(metrics_obj, ensure_ascii=False, indent=2),
@@ -1022,7 +1068,8 @@ def main(argv: list[str] | None = None) -> int:
 
     combined_path = run_dir / "01_input_with_metrics.txt"
     combined_path.write_text(
-        _render_combined(text, metrics_obj, diagnosis=diagnosis), encoding="utf-8"
+        _render_combined(text, metrics_obj, diagnosis=diagnosis, author=args.author),
+        encoding="utf-8",
     )
 
     rb = (metrics_obj or {}).get("risk_band", "absent")
@@ -1033,6 +1080,7 @@ def main(argv: list[str] | None = None) -> int:
         f"combined={combined_path}\n"
         f"risk_band={rb}  risk_score={rs}\n"
         f"route_hint={rh}\n"
+        f"author={args.author}\n"
         f"degraded={metrics_obj is None}"
     )
     return 0
